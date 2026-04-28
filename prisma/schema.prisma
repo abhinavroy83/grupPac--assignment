@@ -1,0 +1,98 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  role         Role      @default(TEACHER)
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  uploadedContent  Content[] @relation("UploadedBy")
+  approvedContent  Content[] @relation("ApprovedBy")
+
+  @@map("users")
+}
+
+enum Role {
+  PRINCIPAL
+  TEACHER
+}
+
+model Content {
+  id              String        @id @default(uuid())
+  title           String
+  description     String?
+  subject         String
+  filePath        String        @map("file_path")
+  fileUrl         String        @map("file_url")
+  fileType        String        @map("file_type")
+  fileSize        Int           @map("file_size")
+  uploadedBy      String        @map("uploaded_by")
+  status          ContentStatus @default(PENDING)
+  rejectionReason String?       @map("rejection_reason")
+  approvedBy      String?       @map("approved_by")
+  approvedAt      DateTime?     @map("approved_at")
+  startTime       DateTime?     @map("start_time")
+  endTime         DateTime?     @map("end_time")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  uploader        User          @relation("UploadedBy", fields: [uploadedBy], references: [id])
+  approver        User?         @relation("ApprovedBy", fields: [approvedBy], references: [id])
+  schedules       ContentSchedule[]
+
+  @@map("content")
+}
+
+enum ContentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ContentSlot {
+  id        String    @id @default(uuid())
+  subject   String
+  teacherId String    @map("teacher_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  schedules ContentSchedule[]
+
+  @@unique([subject, teacherId])
+  @@map("content_slots")
+}
+
+model ContentSchedule {
+  id             String      @id @default(uuid())
+  contentId      String      @map("content_id")
+  slotId         String      @map("slot_id")
+  rotationOrder  Int         @map("rotation_order")
+  duration       Int         @default(5)
+  createdAt      DateTime    @default(now()) @map("created_at")
+
+  content        Content     @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  slot           ContentSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+
+  @@map("content_schedules")
+}
+
+model Analytics {
+  id        String   @id @default(uuid())
+  subject   String
+  teacherId String   @map("teacher_id")
+  contentId String   @map("content_id")
+  viewCount Int      @default(0) @map("view_count")
+  date      DateTime @default(now()) @db.Date
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([contentId, date])
+  @@map("analytics")
+}

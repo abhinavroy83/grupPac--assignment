@@ -1,0 +1,312 @@
+================================================
+CONTENT BROADCASTING SYSTEM — ARCHITECTURE NOTES
+================================================
+Author: Abhinav Anand
+Stack : Node.js, Express, PostgreSQL, Prisma ORM, Redis
+
+
+─────────────────────────────────────────────
+1. FOLDER STRUCTURE
+─────────────────────────────────────────────
+
+src/
+├── app.js                  → Express app setup (middlewares, routes, error handling)
+├── server.js               → Entry point, DB connect, graceful shutdown
+├── config/
+│   ├── prisma.js           → Prisma client singleton
+│   ├── redis.js            → Redis client + cache abstraction layer
+│   └── swagger.js          → Swagger/OpenAPI spec config
+├── controllers/
+│   ├── auth.controller.js      → Auth handlers (register, login, profile)
+│   ├── content.controller.js   → Content CRUD + live broadcasting
+│   └── analytics.controller.js → Analytics handlers
+├── routes/
+│   ├── auth.routes.js          → /api/auth/*
+│   ├── content.routes.js       → /api/content/*
+│   └── analytics.routes.js     → /api/analytics/*
+├── services/
+│   ├── auth.service.js         → Business logic: auth, JWT generation
+│   ├── content.service.js      → Business logic: upload, approval, live feed
+│   └── analytics.service.js    → Business logic: subject stats, view tracking
+├── middlewares/
+│   ├── auth.middleware.js         → JWT verify + RBAC role guard
+│   ├── upload.middleware.js       → Multer config, file filter, size limit
+│   ├── rateLimiter.middleware.js  → express-rate-limit for auth + public API
+│   └── validation.middleware.js   → Input validation (no external lib)
+├── utils/
+│   ├── logger.js           → Winston logger
+│   ├── response.js         → Standardized JSON response helpers
+│   └── scheduler.js        → Core rotation/scheduling logic
+prisma/
+├── schema.prisma           → DB schema (Users, Content, Slots, Schedules, Analytics)
+└── seed.js                 → Seed script for initial users
+storage/
+└── files/                  → Local file storage for uploaded content
+
+
+─────────────────────────────────────────────
+2. AUTHENTICATION & RBAC FLOW
+─────────────────────────────────────────────
+
+Flow:
+  Client → POST /api/auth/login → validates creds → returns JWT
+  Client → Protected Route → Bearer <token> header → auth.middleware.js
+
+auth.middleware.js does two things:
+  1. authenticate()  → verifies JWT, fetches user from DB, attaches to req.user
+  2. authorize(...roles) → checks req.user.role against allowed roles
+
+Roles:
+  - PRINCIPAL : can view all content, approve/reject, see all analytics
+  - TEACHER   : can upload content, manage their own schedules, see own analytics
+
+JWT:
+  - Signed with JWT_SECRET env var
+  - Expiry configurable via JWT_EXPIRES_IN (default: 24h)
+  - Token payload: { userId }
+  - On each request, user is re-fetched from DB (ensures deleted users are blocked)
+
+Password:
+  - Hashed with bcryptjs (salt rounds: 10) before storage
+  - Never returned in API responses
+
+
+─────────────────────────────────────────────
+3. UPLOAD HANDLING APPROACH
+─────────────────────────────────────────────
+
+Library : Multer (disk storage)
+Path    : ./storage/files (configurable via UPLOAD_PATH env var)
+Naming  : UUID + original extension (e.g., f47ac10b-58cc-4372-a567-abc123.png)
+
+Validation (before save):
+  - Allowed MIME types: image/jpeg, image/png, image/gif
+  - Allowed extensions: .jpg, .jpeg, .png, .gif
+  - Max file size: 10MB (configurable via MAX_FILE_SIZE env var)
+
+Order of operations:
+  1. handleUpload middleware: multer processes and saves the file
+  2. validateContentUpload middleware: checks title + subject + file present
+  3. If validation fails after file save: file is deleted from disk
+  4. File URL stored as: BASE_URL/uploads/<filename>
+  5. Files served as static assets via Express
+
+Bonus (not implemented but architected for):
+  - S3: swap multer storage from diskStorage to multer-s3
+  - No change needed in controllers/services
+
+
+─────────────────────────────────────────────
+4. APPROVAL WORKFLOW DESIGN
+─────────────────────────────────────────────
+
+Lifecycle:
+  PENDING → APPROVED  (principal approves)
+  PENDING → REJECTED  (principal rejects with mandatory reason)
+
+Rules enforced:
+  - Only PRINCIPAL role can call PATCH /api/content/:id/review
+  - Content can only be reviewed once (re-review blocked if not PENDING)
+  - Rejection requires rejectionReason (min 5 chars), validated server-side
+  - Approval sets approvedBy + approvedAt timestamps
+  - Rejection stores rejectionReason and clears approver fields
+
+After approval:
+  - Content is NOT live yet — teacher still controls scheduling
+  - Redis cache for teacher's live feed is invalidated on status change
+
+
+─────────────────────────────────────────────
+5. SUBJECT-BASED SYSTEM DESIGN
+─────────────────────────────────────────────
+
+Tables involved:
+  - content         → has a `subject` field (lowercase string e.g. "maths")
+  - content_slots   → unique per (subject + teacherId) combination
+  - content_schedules → links content to a slot with rotation_order + duration
+
+Design decision:
+  - Subjects are free-form strings (not an enum) → no schema change needed
+    when a new subject is added
+  - ContentSlot acts as a "broadcast channel" per teacher per subject
+  - Multiple content items queue into the same slot via ContentSchedule
+  - Each slot has independent rotation, so "Maths" and "Science" rotate
+    independently even for the same teacher
+
+Broadcasting:
+  - When a student hits GET /api/content/live/:teacherId?subject=maths
+  - System fetches all approved content with active time windows for that
+    teacher+subject, then runs the scheduling algorithm to pick the current one
+
+
+─────────────────────────────────────────────
+6. SCHEDULING / ROTATION LOGIC (VERY IMPORTANT)
+─────────────────────────────────────────────
+
+Location: src/utils/scheduler.js
+
+Algorithm — getActiveContent(scheduledItems):
+
+  Step 1: Filter
+    - Keep only items where now >= startTime AND now <= endTime
+    - If none → return null (No content available)
+
+  Step 2: Sort
+    - Sort filtered items by rotationOrder ASC
+
+  Step 3: Calculate total cycle duration
+    - totalCycleMs = sum of all items' (duration × 60 × 1000)
+
+  Step 4: Find epoch
+    - epoch = earliest startTime among all active items
+
+  Step 5: Elapsed position
+    - elapsedMs = Date.now() - epoch.getTime()
+    - positionInCycle = elapsedMs % totalCycleMs
+    (This wraps around continuously — true infinite loop)
+
+  Step 6: Walk through items
+    - Iterate with a cursor accumulating each item's duration
+    - When positionInCycle < cursor + itemDuration → this item is live
+    - Return that item's content
+
+Example (Maths, teacher-1):
+  Content A: duration=5min, order=1
+  Content B: duration=5min, order=2
+  Content C: duration=5min, order=3
+
+  Total cycle = 15 min
+  If 7 minutes have elapsed since earliest startTime:
+    positionInCycle = 7min % 15min = 7min
+    A covers [0, 5) → skip
+    B covers [5, 10) → 7 is here → B is active ✅
+
+Edge Cases:
+  - No content at all           → "No content available"
+  - Content exists but PENDING  → not returned (only APPROVED shown)
+  - Content approved, no times  → not active (startTime/endTime mandatory for live)
+  - Outside time window         → filtered out in Step 1 → "No content available"
+  - Invalid/unknown subject     → returns empty response (not error)
+
+getTimeRemainingForActive():
+  - Same algorithm but returns seconds remaining in the current item's slot
+  - Returned in API response so clients know when to refresh
+
+
+─────────────────────────────────────────────
+7. DATABASE DESIGN DECISIONS
+─────────────────────────────────────────────
+
+ORM: Prisma (type-safe, migration-first, excellent DX)
+
+Tables:
+  users
+    - UUID primary keys throughout (not sequential int — avoids enumeration attacks)
+    - role as enum: PRINCIPAL | TEACHER
+    - passwordHash stored, never password
+
+  content
+    - status as enum: PENDING | APPROVED | REJECTED
+    - Both filePath (disk) and fileUrl (public URL) stored
+    - uploadedBy + approvedBy are FK to users
+    - startTime / endTime nullable (null = not scheduled)
+
+  content_slots
+    - Unique constraint on (subject, teacherId)
+    - Acts as a "broadcast channel" per teacher per subject
+
+  content_schedules
+    - Links content → slot with rotationOrder + duration
+    - onDelete: Cascade on content deletion
+
+  analytics
+    - Unique on (contentId, date) → upsert increments view count per day
+    - Enables daily trend, subject stats, teacher breakdown queries
+
+Indexes (handled by Prisma via @unique and @relation):
+  - users.email (unique)
+  - content_slots.(subject, teacherId) (unique)
+  - analytics.(contentId, date) (unique)
+
+
+─────────────────────────────────────────────
+8. MIDDLEWARE USAGE
+─────────────────────────────────────────────
+
+Global (applied in app.js):
+  helmet()       → sets secure HTTP headers
+  cors()         → allows cross-origin (configurable)
+  compression()  → gzip responses
+  morgan('dev')  → HTTP request logging
+  generalLimiter → 100 req/min on all /api routes
+
+Route-level:
+  authenticate   → verifies JWT, attaches req.user
+  authorize()    → RBAC role check
+  handleUpload() → multer file processing
+  validate*      → input validation before hitting service layer
+  authLimiter    → 10 req/15min on login/register
+  publicApiLimiter → 60 req/min on /content/live (student endpoint)
+
+Error handling:
+  - Each route handler wrapped in try/catch
+  - Services throw { statusCode, message } objects for known errors
+  - Global error handler at bottom of app.js catches anything that slips through
+
+
+─────────────────────────────────────────────
+9. SCALABILITY APPROACH
+─────────────────────────────────────────────
+
+Caching (Redis):
+  - Live content endpoint cached for 30 seconds per teacher+subject
+  - Cache key: live:<teacherId>:<subject>
+  - Cache invalidated on: content approval, schedule update, content upload
+  - Redis failure is graceful: app continues without cache (try/catch in cache util)
+
+Rate Limiting:
+  - Public API (students): 60 req/min — protects against scraping/DDoS
+  - Auth endpoints: 10 req/15min — brute force protection
+  - General API: 100 req/min
+
+Future scaling steps (not implemented but designed for):
+  - Horizontal scaling: Express is stateless, multiple instances possible
+  - Redis can be shared across instances (already using ioredis)
+  - Database read replicas: Prisma supports replica URLs
+  - Queue-based file processing: Kafka/Bull for async upload processing
+  - CDN: swap local file serving for S3 + CloudFront
+  - Containerization: Dockerfile-ready (no local state except storage/)
+  - Connection pooling: Prisma handles this out of the box (PgBouncer for prod)
+
+Analytics:
+  - Daily aggregation table prevents unbounded data growth
+  - groupBy queries efficient on indexed columns
+  - For high scale: migrate to ClickHouse (already in Abhinav's skill set)
+
+
+─────────────────────────────────────────────
+10. API DOCUMENTATION
+─────────────────────────────────────────────
+
+Swagger UI available at: GET /api/docs
+OpenAPI spec autogenerated from JSDoc comments in route files.
+
+Public (no auth):
+  POST /api/auth/register
+  POST /api/auth/login
+  GET  /api/content/live/:teacherId?subject=<subject>
+
+Teacher (JWT + role=TEACHER):
+  GET    /api/auth/profile
+  POST   /api/content/upload          (multipart/form-data)
+  GET    /api/content/my              (paginated, filterable)
+  PATCH  /api/content/:id/schedule
+  DELETE /api/content/:id
+  GET    /api/analytics
+  GET    /api/analytics/summary
+
+Principal (JWT + role=PRINCIPAL):
+  GET    /api/content/all             (paginated, filterable)
+  PATCH  /api/content/:id/review      (approve/reject)
+  GET    /api/analytics?teacherId=    (system-wide)
+  GET    /api/analytics/summary

@@ -1,0 +1,249 @@
+{
+  "info": {
+    "name": "Content Broadcasting System",
+    "description": "Complete API collection for the Content Broadcasting System assignment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000", "type": "string" },
+    { "key": "teacherToken", "value": "", "type": "string" },
+    { "key": "principalToken", "value": "", "type": "string" },
+    { "key": "teacherId", "value": "", "type": "string" },
+    { "key": "contentId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] }
+      }
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register Teacher",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('teacherToken', pm.response.json().data.token); pm.collectionVariables.set('teacherId', pm.response.json().data.user.id); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Teacher One\",\n  \"email\": \"teacher1@school.com\",\n  \"password\": \"teacher@123\",\n  \"role\": \"TEACHER\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
+          }
+        },
+        {
+          "name": "Register Principal",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('principalToken', pm.response.json().data.token); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Principal Admin\",\n  \"email\": \"principal@school.com\",\n  \"password\": \"principal@123\",\n  \"role\": \"PRINCIPAL\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
+          }
+        },
+        {
+          "name": "Login Teacher",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) { pm.collectionVariables.set('teacherToken', pm.response.json().data.token); pm.collectionVariables.set('teacherId', pm.response.json().data.user.id); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"teacher1@school.com\",\n  \"password\": \"teacher@123\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Login Principal",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) { pm.collectionVariables.set('principalToken', pm.response.json().data.token); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"principal@school.com\",\n  \"password\": \"principal@123\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Get Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/auth/profile", "host": ["{{baseUrl}}"], "path": ["api", "auth", "profile"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Content — Teacher",
+      "item": [
+        {
+          "name": "Upload Content",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('contentId', pm.response.json().data.id); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "title", "value": "Chapter 5 - Algebra", "type": "text" },
+                { "key": "subject", "value": "maths", "type": "text" },
+                { "key": "description", "value": "Quadratic equations and factorization", "type": "text" },
+                { "key": "startTime", "value": "2025-01-01T00:00:00.000Z", "type": "text" },
+                { "key": "endTime", "value": "2030-12-31T23:59:59.000Z", "type": "text" },
+                { "key": "duration", "value": "5", "type": "text" },
+                { "key": "file", "type": "file", "src": [] }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/content/upload", "host": ["{{baseUrl}}"], "path": ["api", "content", "upload"] }
+          }
+        },
+        {
+          "name": "Get My Content",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/content/my?page=1&limit=10",
+              "host": ["{{baseUrl}}"], "path": ["api", "content", "my"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "status", "value": "PENDING", "disabled": true },
+                { "key": "subject", "value": "maths", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Update Schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{teacherToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"startTime\": \"2025-01-01T00:00:00.000Z\",\n  \"endTime\": \"2030-12-31T23:59:59.000Z\",\n  \"duration\": 10\n}" },
+            "url": { "raw": "{{baseUrl}}/api/content/{{contentId}}/schedule", "host": ["{{baseUrl}}"], "path": ["api", "content", "{{contentId}}", "schedule"] }
+          }
+        },
+        {
+          "name": "Delete Content",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/content/{{contentId}}", "host": ["{{baseUrl}}"], "path": ["api", "content", "{{contentId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Content — Principal",
+      "item": [
+        {
+          "name": "Get All Content",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{principalToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/content/all?page=1&limit=10",
+              "host": ["{{baseUrl}}"], "path": ["api", "content", "all"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" },
+                { "key": "status", "value": "PENDING", "disabled": true },
+                { "key": "subject", "value": "maths", "disabled": true },
+                { "key": "teacherId", "value": "{{teacherId}}", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve Content",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{principalToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"action\": \"approve\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/content/{{contentId}}/review", "host": ["{{baseUrl}}"], "path": ["api", "content", "{{contentId}}", "review"] }
+          }
+        },
+        {
+          "name": "Reject Content",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{principalToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"action\": \"reject\",\n  \"rejectionReason\": \"Content is not aligned with the current curriculum.\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/content/{{contentId}}/review", "host": ["{{baseUrl}}"], "path": ["api", "content", "{{contentId}}", "review"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public — Students",
+      "item": [
+        {
+          "name": "Get Live Content (All Subjects)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/content/live/{{teacherId}}", "host": ["{{baseUrl}}"], "path": ["api", "content", "live", "{{teacherId}}"] }
+          }
+        },
+        {
+          "name": "Get Live Content (Maths Only)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/content/live/{{teacherId}}?subject=maths",
+              "host": ["{{baseUrl}}"], "path": ["api", "content", "live", "{{teacherId}}"],
+              "query": [{ "key": "subject", "value": "maths" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Analytics",
+      "item": [
+        {
+          "name": "Get Analytics (Last 7 Days)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/analytics?days=7",
+              "host": ["{{baseUrl}}"], "path": ["api", "analytics"],
+              "query": [{ "key": "days", "value": "7" }]
+            }
+          }
+        },
+        {
+          "name": "Get Analytics (Principal - System Wide)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{principalToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/analytics?days=30",
+              "host": ["{{baseUrl}}"], "path": ["api", "analytics"],
+              "query": [{ "key": "days", "value": "30" }]
+            }
+          }
+        },
+        {
+          "name": "Get Content Summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{teacherToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/analytics/summary", "host": ["{{baseUrl}}"], "path": ["api", "analytics", "summary"] }
+          }
+        }
+      ]
+    }
+  ]
+}
